@@ -24,6 +24,19 @@ const nextConfig = {
           { key: "Content-Security-Policy", value: contentSecurityPolicy },
         ],
       },
+      {
+        source: "/__/auth/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "default-src 'self' https:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline' https:; connect-src 'self' https:; frame-ancestors 'self'; base-uri 'self'; form-action 'self' https:" },
+        ],
+      },
+    ];
+  },
+  async rewrites() {
+    return [
+      { source: "/__/auth/:path*", destination: "https://jagruk-bharat-37311.firebaseapp.com/__/auth/:path*" },
+      { source: "/__/firebase/:path*", destination: "https://jagruk-bharat-37311.firebaseapp.com/__/firebase/:path*" },
     ];
   },
 }

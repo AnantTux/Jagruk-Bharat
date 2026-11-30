@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Shield, ShieldCheck } from "lucide-react";
-import { GoogleAuthProvider, sendEmailVerification, signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
+import { sendEmailVerification, signInWithEmailAndPassword } from "firebase/auth";
 import { AppHeader } from "@/components/app-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,13 +12,31 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SiteFooter } from "@/components/site-footer";
 import { getFirebaseAuth } from "@/lib/firebase-client";
+import { consumeGoogleRedirectResult, exchangeFirebaseSession, googleSignInMessage, signInWithGooglePopupOrRedirect } from "@/lib/firebase-google-auth";
 
 export default function LoginPage() {
     const router = useRouter(); const [submitting, setSubmitting] = useState(false); const [resending, setResending] = useState(false); const [unverifiedEmail, setUnverifiedEmail] = useState(""); const [error, setError] = useState("");
+    const exchange = useCallback(async (user) => {
+        const nextPath = new URLSearchParams(window.location.search).get("next") === "/report" ? "/report" : "/dashboard";
+        const result = await exchangeFirebaseSession(user, nextPath);
+        router.push(result.destination);
+        if (result.refresh) router.refresh();
+    }, [router]);
     useEffect(() => { document.body.classList.add("auth-page-active"); return () => document.body.classList.remove("auth-page-active"); }, []);
-    async function exchange(user) { const nextPath = new URLSearchParams(window.location.search).get("next") === "/report" ? "/report" : "/dashboard"; const response = await fetch("/api/auth/firebase/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: await user.getIdToken(true) }) }); const data = await response.json(); if (data.requiresProfile) { router.push(`/complete-profile?next=${encodeURIComponent(nextPath)}`); return; } if (!response.ok) throw new Error(data.error || "Unable to start your session."); router.push(nextPath); router.refresh(); }
+    useEffect(() => {
+        let active = true;
+        void consumeGoogleRedirectResult()
+            .then(async (user) => {
+                if (!user || !active) return;
+                setSubmitting(true);
+                await exchange(user);
+            })
+            .catch((googleError) => { if (active) setError(googleSignInMessage(googleError)); })
+            .finally(() => { if (active) setSubmitting(false); });
+        return () => { active = false; };
+    }, [exchange]);
     async function handleSubmit(event) { event.preventDefault(); setSubmitting(true); setError(""); setUnverifiedEmail(""); try { const form = new FormData(event.currentTarget); const credentials = await signInWithEmailAndPassword(getFirebaseAuth(), String(form.get("email")), String(form.get("password"))); await credentials.user.reload(); if (!credentials.user.emailVerified) { setUnverifiedEmail(credentials.user.email || String(form.get("email"))); throw new Error("Verify your email first, or use Google sign-in."); } await exchange(credentials.user); } catch (loginError) { setError(loginError instanceof Error ? loginError.message : "Unable to sign in."); } finally { setSubmitting(false); } }
-    async function googleSignIn() { setSubmitting(true); setError(""); try { const provider = new GoogleAuthProvider(); provider.setCustomParameters({ prompt: "select_account" }); const result = await signInWithPopup(getFirebaseAuth(), provider); await exchange(result.user); } catch (googleError) { setError(googleSignInMessage(googleError)); } finally { setSubmitting(false); } }
+    async function googleSignIn() { setSubmitting(true); setError(""); try { const user = await signInWithGooglePopupOrRedirect(); if (user) await exchange(user); } catch (googleError) { setError(googleSignInMessage(googleError)); } finally { setSubmitting(false); } }
     async function resendVerification() { setResending(true); try { const user = getFirebaseAuth().currentUser; if (!user) throw new Error("Sign in again first."); await sendEmailVerification(user); setError(`A new verification link was sent to ${unverifiedEmail}.`); } catch (e) { setError(e instanceof Error ? e.message : "Unable to resend verification."); } finally { setResending(false); } }
     return <div className="flex min-h-screen flex-col bg-background">
         <AppHeader subtitle="Secure sign in" />
@@ -60,12 +78,4 @@ export default function LoginPage() {
         </main>
         <SiteFooter compact />
     </div>;
-}
-
-function googleSignInMessage(error) {
-    const code = typeof error === "object" && error && "code" in error ? error.code : "";
-    if (code === "auth/operation-not-allowed") return "Google sign-in has not been enabled for this Firebase project yet.";
-    if (code === "auth/unauthorized-domain") return "This website address is not authorised for Google sign-in in Firebase yet.";
-    if (code === "auth/internal-error") return "Google sign-in could not finish. Please try again.";
-    return error instanceof Error ? error.message.replace("Firebase: ", "") : "Google sign-in failed.";
 }

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, MailCheck, ShieldCheck, UserPlus } from "lucide-react";
-import { createUserWithEmailAndPassword, GoogleAuthProvider, sendEmailVerification, signInWithPopup, signOut, updateProfile } from "firebase/auth";
+import { createUserWithEmailAndPassword, sendEmailVerification, signOut, updateProfile } from "firebase/auth";
 import { AppHeader } from "@/components/app-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { SiteFooter } from "@/components/site-footer";
 import { INDIA_REGIONS } from "@/lib/india-regions";
 import { getFirebaseAuth } from "@/lib/firebase-client";
+import { consumeGoogleRedirectResult, exchangeFirebaseSession, googleSignInMessage, signInWithGooglePopupOrRedirect } from "@/lib/firebase-google-auth";
 
 const selectClass = "mt-2 h-11 w-full rounded-[var(--radius-control)] border border-input bg-white px-3 text-sm text-foreground outline-none transition-colors focus:border-primary focus:ring-[3px] focus:ring-primary/20";
 
@@ -22,7 +23,24 @@ export default function SignupPage() {
     const [email, setEmail] = useState("");
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const completeGoogleJoin = useCallback(async (user) => {
+        const result = await exchangeFirebaseSession(user, "/dashboard");
+        router.push(result.destination);
+        if (result.refresh) router.refresh();
+    }, [router]);
     useEffect(() => { document.body.classList.add("auth-page-active"); return () => document.body.classList.remove("auth-page-active"); }, []);
+    useEffect(() => {
+        let active = true;
+        void consumeGoogleRedirectResult()
+            .then(async (user) => {
+                if (!user || !active) return;
+                setSubmitting(true);
+                await completeGoogleJoin(user);
+            })
+            .catch((googleError) => { if (active) setError(googleSignInMessage(googleError)); })
+            .finally(() => { if (active) setSubmitting(false); });
+        return () => { active = false; };
+    }, [completeGoogleJoin]);
 
     async function createAccount(event) {
         event.preventDefault();
@@ -63,15 +81,8 @@ export default function SignupPage() {
         setSubmitting(true);
         setError("");
         try {
-            const provider = new GoogleAuthProvider();
-            provider.setCustomParameters({ prompt: "select_account" });
-            const result = await signInWithPopup(getFirebaseAuth(), provider);
-            const response = await fetch("/api/auth/firebase/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: await result.user.getIdToken(true) }) });
-            const data = await response.json();
-            if (data.requiresProfile) { router.push("/complete-profile"); return; }
-            if (!response.ok) throw new Error(data.error || "Unable to create your session.");
-            router.push("/dashboard");
-            router.refresh();
+            const user = await signInWithGooglePopupOrRedirect();
+            if (user) await completeGoogleJoin(user);
         } catch (googleError) { setError(googleSignInMessage(googleError)); } finally { setSubmitting(false); }
     }
 
@@ -112,12 +123,4 @@ export default function SignupPage() {
         </main>
         <SiteFooter compact />
     </div>;
-}
-
-function googleSignInMessage(error) {
-    const code = typeof error === "object" && error && "code" in error ? error.code : "";
-    if (code === "auth/operation-not-allowed") return "Google sign-in has not been enabled for this Firebase project yet.";
-    if (code === "auth/unauthorized-domain") return "This website address is not authorised for Google sign-in in Firebase yet.";
-    if (code === "auth/internal-error") return "Google sign-in could not finish. Please try again.";
-    return error instanceof Error ? error.message.replace("Firebase: ", "") : "Google sign-in failed.";
 }

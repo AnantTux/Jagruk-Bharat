@@ -42,6 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      NODE_ENV: production
       MONGODB_URI: mongodb://127.0.0.1:27017/ananttatt-ci
       NEXT_PUBLIC_FIREBASE_API_KEY: e2e-test-api-key
       NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: e2e-test.firebaseapp.com

@@ -4,14 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 
 const HAZARD_QUERY_KEY = ["hazards"];
-const LONG_POLL_TIMEOUT_MS = 25000;
+const POLL_INTERVAL_MS = 15000;
 const RETRY_DELAY_MS = 1500;
 
 function getHazardSocketUrl() {
-    if (process.env.NEXT_PUBLIC_HAZARD_WS_URL)
-        return process.env.NEXT_PUBLIC_HAZARD_WS_URL;
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${protocol}//${window.location.host}/ws/hazards`;
+    return process.env.NEXT_PUBLIC_HAZARD_WS_URL || null;
 }
 
 async function fetchHazards() {
@@ -56,9 +53,15 @@ async function postHazard({ input, photos }) {
     return data.hazard;
 }
 
-export function useHazards() {
+export function useHazards({ enabled = true } = {}) {
     const queryClient = useQueryClient();
-    const query = useQuery({ queryKey: HAZARD_QUERY_KEY, queryFn: fetchHazards });
+    const socketUrl = getHazardSocketUrl();
+    const query = useQuery({
+        queryKey: HAZARD_QUERY_KEY,
+        queryFn: fetchHazards,
+        enabled,
+        refetchInterval: enabled && !socketUrl ? POLL_INTERVAL_MS : false,
+    });
     const submitMutation = useMutation({
         mutationFn: postHazard,
         onSuccess: () => queryClient.invalidateQueries({ queryKey: HAZARD_QUERY_KEY }),
@@ -91,32 +94,17 @@ export function useHazards() {
     refreshRef.current = refresh;
 
     useEffect(() => {
-        let cancelled = false, socket, fallbackStarted = false, connectionTimeout, retryTimeout, abortController;
-        const waitToRetry = () => new Promise((resolve) => { retryTimeout = setTimeout(resolve, RETRY_DELAY_MS); });
-        const startLongPolling = async () => {
-            if (fallbackStarted) return;
-            fallbackStarted = true;
-            while (!cancelled) {
-                abortController = new AbortController();
-                try {
-                    const response = await fetch(`/api/hazards/stream?timeout=${LONG_POLL_TIMEOUT_MS}`, {
-                        cache: "no-store", signal: abortController.signal,
-                    });
-                    if (!response.ok) throw new Error("Live updates are unavailable");
-                    if (!cancelled) await refreshRef.current();
-                }
-                catch (error) {
-                    if (!cancelled && error?.name !== "AbortError") await waitToRetry();
-                }
-            }
-        };
-        const startFallback = () => void startLongPolling();
-        if (typeof WebSocket === "undefined") startFallback();
-        else {
+        if (!enabled || !socketUrl || typeof WebSocket === "undefined")
+            return;
+        let cancelled = false, socket, connectionTimeout, retryTimeout;
+        const connect = () => {
+            if (cancelled)
+                return;
             try {
-                socket = new WebSocket(getHazardSocketUrl());
+                socket = new WebSocket(socketUrl);
                 connectionTimeout = setTimeout(() => {
-                    if (socket?.readyState !== WebSocket.OPEN) { socket?.close(); startFallback(); }
+                    if (socket?.readyState !== WebSocket.OPEN)
+                        socket?.close();
                 }, 3000);
                 socket.onopen = () => clearTimeout(connectionTimeout);
                 socket.onmessage = (message) => {
@@ -124,15 +112,25 @@ export function useHazards() {
                     catch { /* Ignore malformed live-update events. */ }
                 };
                 socket.onerror = () => socket.close();
-                socket.onclose = () => { clearTimeout(connectionTimeout); if (!cancelled) startFallback(); };
+                socket.onclose = () => {
+                    clearTimeout(connectionTimeout);
+                    if (!cancelled)
+                        retryTimeout = setTimeout(connect, RETRY_DELAY_MS);
+                };
             }
-            catch { startFallback(); }
-        }
-        return () => {
-            cancelled = true; clearTimeout(connectionTimeout); clearTimeout(retryTimeout);
-            abortController?.abort(); socket?.close();
+            catch {
+                if (!cancelled)
+                    retryTimeout = setTimeout(connect, RETRY_DELAY_MS);
+            }
         };
-    }, []);
+        connect();
+        return () => {
+            cancelled = true;
+            clearTimeout(connectionTimeout);
+            clearTimeout(retryTimeout);
+            socket?.close();
+        };
+    }, [enabled, socketUrl]);
 
     const activeError = query.error ?? submitMutation.error ?? voteMutation.error;
     return {

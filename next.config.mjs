@@ -4,6 +4,11 @@ const contentSecurityPolicy = `default-src 'self'; img-src 'self' data: https:; 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   allowedDevOrigins: ["localhost", "127.0.0.1"],
+  serverExternalPackages: [
+    "@opentelemetry/sdk-node",
+    "@opentelemetry/auto-instrumentations-node",
+    "systeminformation",
+  ],
   images: {
     unoptimized: true,
   },

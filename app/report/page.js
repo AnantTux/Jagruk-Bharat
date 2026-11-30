@@ -63,7 +63,7 @@ function StepHeading({ title, description }) {
 
 export default function ReportHazardPage() {
     const router = useRouter();
-    const { submitHazard, submitting, error: submitError } = useHazards();
+    const { submitHazard, submitting, error: submitError } = useHazards({ enabled: false });
     const [mapPickMode, setMapPickMode] = useState(false);
     const [photoError, setPhotoError] = useState("");
     const [currentStep, setCurrentStep] = useState(1);

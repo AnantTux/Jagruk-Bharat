@@ -7,3 +7,10 @@ allowBuilds:
   protobufjs: true
   sharp: true
   unrs-resolver: true
+
+overrides:
+  '@grpc/grpc-js': '>=1.14.5'
+  postcss: '>=8.5.34'
+  sharp: '>=0.35.6'
+  vite: '>=8.1.6'
+  zod: '>=4.6.7'

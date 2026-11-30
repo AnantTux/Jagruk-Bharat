@@ -27,7 +27,7 @@ The core hazard-reporting workflow is functional: Firebase-verified users can si
 1. A community member reports a public hazard and selects its location on the map.
 2. The report is validated by the API and stored in MongoDB.
 3. Submitted photos are checked, stripped of device metadata, stored in Cloudinary, and displayed in the report details.
-4. A WebSocket pushes new reports and votes to connected maps instantly. If that connection is unavailable, the app automatically uses long-polling instead.
+4. The dashboard polls for new reports and votes every 15 seconds (or connects to `NEXT_PUBLIC_HAZARD_WS_URL` when a dedicated WebSocket server is configured).
 5. Community members can confirm or dispute reports through voting.
 
 ## Current limitations
@@ -35,8 +35,8 @@ The core hazard-reporting workflow is functional: Firebase-verified users can si
 - Reports and emergency flags are community-submitted and do not notify emergency services.
 - Firebase must be configured with the deployed website domain before Google sign-in can work.
 - Social-media analytics currently use illustrative sample data.
-- Production photo uploads require Cloudinary; local development can use local file storage.
-- Active reports disappear from public results after six hours unless their original reporter confirms they are still active. The free Render configuration does not run the optional background expiry worker, so database status cleanup requires an external scheduler if needed.
+- Production photo uploads require Cloudinary or Vercel Blob (`BLOB_READ_WRITE_TOKEN`); local development can use local file storage.
+- Active reports disappear from public results after six hours unless their original reporter confirms they are still active. On Vercel Hobby, [`vercel.json`](vercel.json) runs the database expiry cleanup daily at midnight UTC (`0 0 * * *`).
 - Duplicate detection and regional alert emails are not implemented yet.
 
 ## Tech stack
@@ -159,11 +159,12 @@ Open [http://localhost:3000](http://localhost:3000). The first submitted report 
 | `FIREBASE_ADMIN_PROJECT_ID` | Firebase service-account project ID |
 | `FIREBASE_ADMIN_CLIENT_EMAIL` | Firebase service-account client email |
 | `FIREBASE_ADMIN_PRIVATE_KEY` | Firebase service-account private key; use literal `\n` between lines when setting it in a hosting dashboard |
-| `CRON_SECRET` | Long random value used to protect the automated report-expiry endpoint |
-| `REDIS_URL` | Optional Redis connection for rate limits and queued maintenance; Render supplies this from its free Key Value service |
+| `CRON_SECRET` | Long random value used by Vercel Cron to authorize `/api/cron/expire-hazards` |
+| `REDIS_URL` | Optional Redis connection for rate limits and hazard-list caching |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name for production photo uploads |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| `BLOB_READ_WRITE_TOKEN` | Optional Vercel Blob fallback when Cloudinary is not configured |
 | `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN` | Optional error monitoring; the app works normally when both are blank |
 
 ### Initial administrator
@@ -176,17 +177,15 @@ pnpm user:role you@example.com admin
 
 Administrators can then use `PATCH /api/admin/users/:id/role` to assign `citizen`, `responder`, `moderator`, or `admin`. Every role change is recorded in the audit log. Moderators can review flagged content through `GET` and `PATCH /api/admin/moderation`.
 
-### Free deployment on Render
+### Deployment on Vercel
 
-The repository includes [`render.yaml`](render.yaml) for a free Render web service and a free Render Key Value (Redis) instance. MongoDB Atlas and Cloudinary can both be used on their free plans.
+The repository is configured for single-platform deployment on Vercel with [`vercel.json`](vercel.json).
 
-1. In Render, create a new Blueprint from this GitHub repository. Keep the generated web-service name, or use a name of your choice.
-2. Add the Firebase, MongoDB Atlas, and Cloudinary variables listed above. Render creates `CRON_SECRET` and links `REDIS_URL` automatically.
-3. In Firebase Console, enable the required sign-in providers and add the exact Render domain (for example, `your-service.onrender.com`) to **Authentication → Settings → Authorised domains**.
-4. For `FIREBASE_ADMIN_PRIVATE_KEY`, paste the private key as one line containing literal `\n` line breaks. Do not wrap the value in extra quotation marks.
-5. Deploy. Render checks `/api/health` to confirm the service is ready. Every push to `main` triggers a new deployment.
-
-Free Render services can sleep after inactivity, so the first request after a pause may take longer. The optional background worker is intentionally not deployed on the free plan.
+1. Connect the GitHub repository to Vercel (or deploy from the linked project).
+2. In **Vercel Project Settings → Environment Variables**, add `MONGODB_URI` (MongoDB Atlas with Network Access allowing Vercel IPs), `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_ADMIN_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY`, `CRON_SECRET`, and either Cloudinary (`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`) or `BLOB_READ_WRITE_TOKEN`.
+3. In Firebase Console, enable Google / Email sign-in and add `jagruk-bharat-bay.vercel.app` (and any preview/custom domains) to **Authentication → Settings → Authorised domains**.
+4. For `FIREBASE_ADMIN_PRIVATE_KEY`, paste the private key as one line containing literal `\n` line breaks without extra quotation marks.
+5. Redeploy so `NEXT_PUBLIC_*` variables are baked into the client bundle. Vercel checks [`vercel.json`](vercel.json) to schedule `/api/cron/expire-hazards` daily (Pro accounts can change the schedule to `0 * * * *`).
 
 ### Privacy and content moderation
 

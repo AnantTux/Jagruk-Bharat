@@ -24,6 +24,7 @@ export default defineConfig({
         reuseExistingServer: !process.env.CI,
         timeout: 120000,
         env: {
+            NODE_ENV: process.env.CI ? "production" : (process.env.NODE_ENV || "development"),
             MONGODB_URI: process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/jagruk-bharat-test",
             NEXT_PUBLIC_FIREBASE_API_KEY: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "e2e-test-api-key",
             NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "e2e-test.firebaseapp.com",
